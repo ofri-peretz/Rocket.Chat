@@ -10301,6 +10301,9 @@ __metadata:
     "@rocket.chat/api-client": "workspace:^"
     "@rocket.chat/ddp-client": "workspace:^"
     "@rocket.chat/emitter": "workspace:^"
+    "@rocket.chat/fuselage": "workspace:^"
+    "@rocket.chat/fuselage-hooks": "workspace:^"
+    "@rocket.chat/icons": "workspace:~"
     "@tamagui/config": "npm:3.0.18"
     "@types/react": "npm:^19.1.1"
     expo: "npm:~58.0.23"
@@ -10313,6 +10316,7 @@ __metadata:
     react-native-safe-area-context: "npm:~5.11.1"
     react-native-svg: "npm:15.16.0"
     react-native-worklets: "npm:0.13.0"
+    react-virtuoso: "npm:~4.18.16"
     tamagui: "npm:3.0.18"
     typescript: "npm:~5.9.3"
   languageName: unknown
