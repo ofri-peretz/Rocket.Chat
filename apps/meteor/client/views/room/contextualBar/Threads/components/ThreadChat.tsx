@@ -93,11 +93,11 @@ const ThreadChat = ({ mainMessage, onEscape, ...boxProps }: ThreadChatProps) => 
 	const [shouldJumpToBottom, setShouldJumpToBottom] = useState(true);
 
 	return (
-		// The caller's own props before the drop target's, so no caller can take `onDragEnter` off it by accident.
-		<ContextualbarContent flush {...boxProps} {...fileUploadTriggerProps}>
+		<ContextualbarContent flush {...boxProps}>
 			<DateListProvider>
 				<DropTargetOverlay {...fileUploadOverlayProps} />
 				<Box
+					{...fileUploadTriggerProps}
 					is='section'
 					position='relative'
 					display='flex'
