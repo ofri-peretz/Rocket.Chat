@@ -130,6 +130,8 @@ export abstract class LicenseManager extends Emitter<LicenseEvents> {
 
 	protected _lockedLicense: string | undefined;
 
+	private incomingLicense: ILicenseV3 | undefined;
+
 	private states = new Map<LicenseBehavior, Map<LicenseLimitKind, boolean>>();
 
 	public get shouldPreventActionResults() {
@@ -238,6 +240,7 @@ export abstract class LicenseManager extends Emitter<LicenseEvents> {
 	}
 
 	public remove(): void {
+		this.incomingLicense = undefined;
 		if (!this._license) {
 			return;
 		}
@@ -252,22 +255,35 @@ export abstract class LicenseManager extends Emitter<LicenseEvents> {
 		originalLicense?: ILicenseV2 | ILicenseV3,
 		isNewLicense?: boolean,
 	): Promise<void> {
-		const hadValidLicense = this.hasValidLicense();
-		this.clearLicenseData();
+		this.incomingLicense = newLicense;
 
+		let validationResult: BehaviorWithContext[];
 		try {
-			this._unmodifiedLicense = originalLicense || newLicense;
-			this._license = newLicense;
-
-			this._lockedLicense = encryptedLicense;
-			await this.validateLicense({ isNewLicense });
+			validationResult = await this.runLicenseValidation(newLicense, { isNewLicense });
 		} catch (e) {
-			if (e instanceof InvalidLicenseError) {
+			if (e instanceof InvalidLicenseError && this.incomingLicense === newLicense) {
+				const hadValidLicense = this.hasValidLicense();
+				this.replaceLicenseData(newLicense, encryptedLicense, originalLicense);
 				if (hadValidLicense) {
 					this.invalidateLicense();
 				}
 			}
+			return;
 		}
+
+		if (this.incomingLicense !== newLicense) {
+			return;
+		}
+
+		this.replaceLicenseData(newLicense, encryptedLicense, originalLicense);
+		this.applyLicenseValidation(newLicense, validationResult, { isNewLicense });
+	}
+
+	private replaceLicenseData(newLicense: ILicenseV3, encryptedLicense: string, originalLicense?: ILicenseV2 | ILicenseV3): void {
+		this.clearLicenseData();
+		this._unmodifiedLicense = originalLicense || newLicense;
+		this._license = newLicense;
+		this._lockedLicense = encryptedLicense;
 	}
 
 	private async setLicenseV2(newLicense: ILicenseV2, encryptedLicense: string, isNewLicense?: boolean): Promise<void> {
@@ -283,15 +299,29 @@ export abstract class LicenseManager extends Emitter<LicenseEvents> {
 			triggerSync: true,
 		},
 	): Promise<void> {
-		if (!this._license) {
+		const license = this._license;
+		if (!license) {
 			throw new InvalidLicenseError();
 		}
 
+		try {
+			const validationResult = await this.runLicenseValidation(license, options);
+			if (this._license === license) {
+				this.applyLicenseValidation(license, validationResult, options);
+			}
+		} catch (e) {
+			if (this._license === license) {
+				throw e;
+			}
+		}
+	}
+
+	private async runLicenseValidation(license: ILicenseV3, options: LicenseValidationOptions): Promise<BehaviorWithContext[]> {
 		if (!isReadyForValidation.call(this)) {
 			throw new NotReadyForValidation();
 		}
 
-		const validationResult = await runValidation.call(this, this._license, {
+		const validationResult = await runValidation.call(this, license, {
 			behaviors: licenseValidationBehaviors,
 			...options,
 		});
@@ -300,16 +330,20 @@ export abstract class LicenseManager extends Emitter<LicenseEvents> {
 			throw new InvalidLicenseError();
 		}
 
+		return validationResult;
+	}
+
+	private applyLicenseValidation(license: ILicenseV3, validationResult: BehaviorWithContext[], options: LicenseValidationOptions): void {
 		const shouldLogModules = !this._valid || options.isNewLicense;
 
 		this._valid = true;
 
-		if (this._license.information.tags) {
-			replaceTags.call(this, this._license.information.tags);
+		if (license.information.tags) {
+			replaceTags.call(this, license.information.tags);
 		}
 
 		const disabledModules = getModulesToDisable(validationResult);
-		const modulesToEnable = this._license.grantedModules.filter(({ module }) => !disabledModules.includes(module));
+		const modulesToEnable = license.grantedModules.filter(({ module }) => !disabledModules.includes(module));
 
 		const modulesChanged = replaceModules.call(
 			this,

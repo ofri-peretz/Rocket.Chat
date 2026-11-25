@@ -535,3 +535,101 @@ describe('Offline license', () => {
 		expect(licenseManager.hasOfflineLicense()).toBe(false);
 	});
 });
+
+describe('Replacing the active license', () => {
+	const userLimit = [{ max: 100, behavior: 'invalidate_license' as const }];
+	const buildLicense = (name: string) => new MockedLicenseBuilder().withLimits('activeUsers', userLimit).withGrantedTo({ name }).sign();
+
+	const getActiveLicenseManager = async () => {
+		const licenseManager = await getReadyLicenseManager();
+		const active = await new MockedLicenseBuilder().withLimits('activeUsers', userLimit).withGrantedModules(['auditing']).sign();
+		await licenseManager.setLicense(active);
+		return { licenseManager, active };
+	};
+
+	const holdFirstCount = (licenseManager: Awaited<ReturnType<typeof getReadyLicenseManager>>) => {
+		let release: (count: number) => void = () => undefined;
+		let held = false;
+		const started = new Promise<void>((resolve) => {
+			licenseManager.setLicenseLimitCounter('activeUsers', () => {
+				if (held) {
+					return 0;
+				}
+				held = true;
+				resolve();
+				return new Promise<number>((resolveCount) => {
+					release = resolveCount;
+				});
+			});
+		});
+		return { started, release: (count: number) => release(count) };
+	};
+
+	it('should keep the active license while the new one validates', async () => {
+		const { licenseManager } = await getActiveLicenseManager();
+
+		let validWhileCounting = false;
+		licenseManager.setLicenseLimitCounter('activeUsers', () => {
+			validWhileCounting = licenseManager.hasValidLicense();
+			return 0;
+		});
+
+		const renewed = await buildLicense('renewed');
+		await licenseManager.setLicense(renewed);
+
+		expect(validWhileCounting).toBe(true);
+		expect(licenseManager.encryptedLicense).toBe(renewed);
+	});
+
+	it('should keep the active license when counting fails for the new one', async () => {
+		const { licenseManager, active } = await getActiveLicenseManager();
+		licenseManager.setLicenseLimitCounter('activeUsers', () => {
+			throw new Error('count failed');
+		});
+
+		await licenseManager.setLicense(await buildLicense('renewed'));
+
+		expect(licenseManager.hasValidLicense()).toBe(true);
+		expect(licenseManager.encryptedLicense).toBe(active);
+	});
+
+	it.each([0, 101])('should keep the newest license when an older one finishes validating later (count %i)', async (count) => {
+		const { licenseManager } = await getActiveLicenseManager();
+		const { release: releaseOlderCount } = holdFirstCount(licenseManager);
+
+		const older = licenseManager.setLicense(await buildLicense('older'));
+		const newest = await buildLicense('newest');
+		await licenseManager.setLicense(newest);
+		releaseOlderCount(count);
+		await older;
+
+		expect(licenseManager.encryptedLicense).toBe(newest);
+	});
+
+	it.each([0, 101])('should ignore a revalidation that finishes after a new license is set (count %i)', async (count) => {
+		const { licenseManager } = await getActiveLicenseManager();
+		const { release: releaseRevalidationCount } = holdFirstCount(licenseManager);
+
+		const revalidation = licenseManager.revalidateLicense();
+		const renewed = await buildLicense('renewed');
+		await licenseManager.setLicense(renewed);
+		releaseRevalidationCount(count);
+		await revalidation;
+
+		expect(licenseManager.encryptedLicense).toBe(renewed);
+		expect(licenseManager.getModules()).not.toContain('auditing');
+	});
+
+	it('should not install a license that finishes validating after the license is removed', async () => {
+		const { licenseManager } = await getActiveLicenseManager();
+		const { started, release } = holdFirstCount(licenseManager);
+
+		const renewal = licenseManager.setLicense(await buildLicense('renewed'));
+		await started;
+		licenseManager.remove();
+		release(0);
+		await renewal;
+
+		expect(licenseManager.hasValidLicense()).toBe(false);
+	});
+});
